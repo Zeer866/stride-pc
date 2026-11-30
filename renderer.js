@@ -19,22 +19,40 @@ const I = {
 const ic = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${I[n]}"/></svg>`;
 
 const ENG = {
-  Google: 'https://www.google.com/search?q=%s', Bing: 'https://www.bing.com/search?q=%s',
+  Google: 'https://www.google.com/search?q=%s', Stride: '', Bing: 'https://www.bing.com/search?q=%s',
   DuckDuckGo: 'https://duckduckgo.com/?q=%s', Brave: 'https://search.brave.com/search?q=%s',
   Ecosia: 'https://www.ecosia.org/search?q=%s', Startpage: 'https://www.startpage.com/do/search?q=%s'
 };
-const D = { engine: 'Google', custom: '', theme: 'auto', accent: '#0A6CFF', adblock: true, https: true, strip: true, priv: false, block: '' };
+const DEF_STRIDE = 'https://zeer866.github.io/stride-search/';
+const D = {
+  engine: 'Google', custom: '', strideurl: DEF_STRIDE, home: '', theme: 'auto', accent: '#0A6CFF',
+  adblock: true, https: true, strip: true, dnt: true, clearexit: false, restore: false,
+  js: true, images: true, zoom: '100', ua: '', priv: false, block: ''
+};
 let S = { ...D, ...ld('s', {}) };
 let B = ld('b', []);
 let H = ld('h', []);
 let SC = ld('sc', [['Google', 'https://www.google.com'], ['YouTube', 'https://www.youtube.com'], ['Wikipedia', 'https://es.wikipedia.org'], ['GitHub', 'https://github.com']]);
 const save = () => sv('s', S);
-const sync = () => stride.flags({ adblock: S.adblock, https: S.https, strip: S.strip, extra: S.block.split(/\s+/).filter(Boolean) });
+const sync = () => stride.flags({
+  adblock: S.adblock, https: S.https, strip: S.strip, dnt: S.dnt, clearexit: S.clearexit,
+  extra: S.block.split(/\s+/).filter(Boolean)
+});
 
 let T = [], A = 0, nid = 1, SH = '', blocked = 0;
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-const engName = () => S.engine === 'Personalizado' && S.custom.includes('%s') ? 'Propio' : (ENG[S.engine] ? S.engine : 'Google');
-const engURL = () => S.engine === 'Personalizado' && S.custom.includes('%s') ? S.custom : (ENG[S.engine] || ENG.Google);
+const strideBase = () => {
+  let b = (S.strideurl || '').trim();
+  if (!/^https?:\/\//i.test(b)) b = DEF_STRIDE;
+  return b.endsWith('/') ? b : b + '/';
+};
+const engName = () => S.engine === 'Stride' ? 'Stride'
+  : (S.engine === 'Personalizado' && S.custom.includes('%s') ? 'Propio' : (ENG[S.engine] ? S.engine : 'Google'));
+const engURL = () => S.engine === 'Stride' ? strideBase() + '?q=%s'
+  : (S.engine === 'Personalizado' && S.custom.includes('%s') ? S.custom : (ENG[S.engine] || ENG.Google));
+const homeTarget = () => (/^https?:\/\//i.test(S.home) ? S.home : '');
+const zf = () => (Number(S.zoom) || 100) / 100;
+const ZS = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 
 function toURL(q) {
   q = q.trim();
@@ -52,6 +70,19 @@ function toast(m) {
 
 const cur = () => T.find(t => t.id === A);
 const label = t => (t.url && !t.home ? (t.title || host(t.url)) : 'Nueva pestaña');
+function saveTabs() { sv('tabs', T.filter(x => !x.priv && x.url && !x.home).map(x => x.url)); }
+function applyZoom() { T.forEach(x => { try { if (x.wv && x.ready) x.wv.setZoomFactor(zf()); } catch {} }); }
+function applyUA() { T.forEach(x => { try { if (x.wv && x.ready && S.ua) x.wv.setUserAgent(S.ua); } catch {} }); }
+function zoomBy(d) {
+  if (d === 0) S.zoom = '100';
+  else {
+    const c = Number(S.zoom) || 100;
+    let i = ZS.findIndex(v => v >= c);
+    if (i < 0) i = ZS.length - 1;
+    S.zoom = String(ZS[Math.max(0, Math.min(ZS.length - 1, i + d))]);
+  }
+  save(); applyZoom(); toast('Zoom ' + S.zoom + '%');
+}
 function addHist(t, u) {
   if (t.priv || !/^https?:/.test(u)) return;
   H = H.filter(x => x.url !== u);
@@ -62,11 +93,13 @@ function addHist(t, u) {
 function mkView(t, u) {
   const w = document.createElement('webview');
   w.setAttribute('partition', t.priv ? 'stride-private' : 'persist:stride');
+  w.setAttribute('webpreferences', 'javascript=' + (S.js ? 'yes' : 'no') + ',images=' + (S.images ? 'yes' : 'no'));
+  if (S.ua) w.setAttribute('useragent', S.ua);
   w.setAttribute('src', u);
-  w.addEventListener('dom-ready', () => { t.ready = true; render(); });
+  w.addEventListener('dom-ready', () => { t.ready = true; try { w.setZoomFactor(zf()); } catch {} render(); });
   w.addEventListener('did-start-loading', () => { t.loading = true; t.err = null; render(); });
   w.addEventListener('did-stop-loading', () => { t.loading = false; render(); });
-  w.addEventListener('did-navigate', e => { t.url = e.url; t.err = null; addHist(t, e.url); render(); });
+  w.addEventListener('did-navigate', e => { t.url = e.url; t.err = null; addHist(t, e.url); saveTabs(); render(); });
   w.addEventListener('did-navigate-in-page', e => { if (e.isMainFrame) { t.url = e.url; render(); } });
   w.addEventListener('page-title-updated', e => { t.title = e.title; render(); });
   w.addEventListener('page-favicon-updated', e => { t.icon = (e.favicons && e.favicons[0]) || ''; render(); });
@@ -83,7 +116,8 @@ function nav(t, u) {
   else t.wv.setAttribute('src', u);
   render();
 }
-function newTab(priv = S.priv, url = '') {
+function newTab(priv = S.priv, url = '', useHome = true) {
+  if (!url && useHome && homeTarget()) url = homeTarget();
   const t = { id: nid++, url: '', title: '', icon: '', priv, loading: false, ready: false, wv: null, err: null, home: false };
   T.push(t); A = t.id;
   if (url) nav(t, url);
@@ -96,7 +130,7 @@ function closeTab(id) {
   if (T[k].wv) T[k].wv.remove();
   T.splice(k, 1);
   if (!T.length) newTab(); else if (A === id) A = T[Math.max(0, k - 1)].id;
-  render();
+  saveTabs(); render();
 }
 function go(q) {
   const u = toURL(q);
@@ -122,6 +156,11 @@ function star() {
   if (B.some(x => x.url === t.url)) B = B.filter(x => x.url !== t.url);
   else B.unshift({ url: t.url, title: t.title || host(t.url) });
   sv('b', B); render(); toast('Marcadores actualizados');
+}
+function goHome() {
+  const t = cur(), h = homeTarget();
+  if (h) { nav(t, h); return; }
+  t.home = true; render(); $('#hqi').focus();
 }
 
 function render() {
@@ -160,6 +199,7 @@ function render() {
 
 const sw = (k, l, d) => `<div class="row"><div>${l}<small>${d}</small></div><input class="sw" type="checkbox" data-k="${k}" ${S[k] ? 'checked' : ''} aria-label="${l}"></div>`;
 const seg = (k, o) => `<div class="seg">${o.map(([v, l]) => `<button data-a="set" data-k="${k}" data-v="${v}" class="${S[k] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const inp = (k, l, d, ph) => `<div class="row" style="border:0;padding-bottom:4px"><div>${l}<small>${d}</small></div></div><input class="f" data-k="${k}" value="${esc(S[k])}" placeholder="${esc(ph)}" spellcheck="false">`;
 const list = (arr, empty, del) => arr.length
   ? arr.map((x, i) => `<div class="row"><div class="u" data-a="open" data-u="${esc(x.url)}"><b>${esc(x.title || host(x.url))}</b><small>${esc(x.url)}</small></div>${del ? `<button class="del" data-a="${del}" data-i="${i}">Quitar</button>` : ''}</div>`).join('')
   : `<div class="empty">${empty}</div>`;
@@ -173,15 +213,25 @@ const V = {
   set: () => `<h2>Ajustes</h2>
     <h3>Búsqueda</h3>
     <div class="row"><div>Buscador<small>Google es el principal.</small></div><select class="f" data-k="engine">${Object.keys(ENG).concat('Personalizado').map(e => `<option ${S.engine === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
-    ${S.engine === 'Personalizado' ? `<input class="f" data-k="custom" value="${esc(S.custom)}" placeholder="https://ejemplo.com/buscar?q=%s" style="margin-top:10px">` : ''}
+    ${inp('strideurl', 'Dirección de Stride Search', 'Tu buscador propio', DEF_STRIDE)}
+    ${S.engine === 'Personalizado' ? inp('custom', 'Buscador personalizado', 'Usa %s donde va la búsqueda', 'https://ejemplo.com/buscar?q=%s') : ''}
+    ${inp('home', 'Página de inicio', 'Vacío = la pantalla de Stride', 'https://...')}
+    ${sw('restore', 'Restaurar pestañas', 'Reabre las pestañas de la última vez.')}
     <h3>Apariencia</h3>
     <div class="row"><div>Tema</div>${seg('theme', [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']])}</div>
     <div class="row"><div>Color</div><div class="sws">${['#0A6CFF', '#00A8FF', '#6C5CE7', '#00B894', '#F0508C', '#FF8A00'].map(c => `<button data-a="ac" data-v="${c}" class="${S.accent === c ? 'on' : ''}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div></div>
+    <div class="row"><div>Zoom de las páginas<small>También Ctrl + / Ctrl - / Ctrl 0.</small></div>${seg('zoom', [['80', '80%'], ['100', '100%'], ['125', '125%'], ['150', '150%'], ['200', '200%']])}</div>
+    <h3>Navegación</h3>
+    ${sw('js', 'JavaScript', 'Si lo apagas, muchos sitios fallan. Aplica a pestañas nuevas.')}
+    ${sw('images', 'Cargar imágenes', 'Apágalo para ahorrar datos. Aplica a pestañas nuevas.')}
+    ${inp('ua', 'User-Agent personalizado', 'Vacío = el normal', 'Mozilla/5.0 ...')}
     <h3>Seguridad y privacidad</h3>
     ${sw('adblock', 'Bloqueador de anuncios', 'Bloquea dominios de anuncios y rastreo.')}
     ${sw('https', 'Forzar HTTPS', 'Convierte http:// en https:// cuando es posible.')}
     ${sw('strip', 'Quitar rastreadores de enlaces', 'Elimina utm_, fbclid, gclid y similares.')}
+    ${sw('dnt', 'Enviar «No rastrear»', 'Cabeceras DNT y GPC.')}
     ${sw('priv', 'Pestañas nuevas privadas', 'No guardan historial ni cookies.')}
+    ${sw('clearexit', 'Borrar datos al salir', 'Cookies, caché y almacenamiento.')}
     <h3>Dominios bloqueados extra (separados por espacio)</h3>
     <textarea class="f" data-k="block" placeholder="anuncios.ejemplo.com rastreo.ejemplo.net" spellcheck="false">${esc(S.block)}</textarea>
     <h3>Accesos directos</h3>
@@ -209,7 +259,7 @@ document.addEventListener('click', e => {
     case 'back': step(-1); break;
     case 'fwd': step(1); break;
     case 'reload': reload(); break;
-    case 'home': t.home = true; render(); $('#hqi').focus(); break;
+    case 'home': goHome(); break;
     case 'star': star(); break;
     case 'menu': openSheet('menu'); break;
     case 'v': openSheet(v); break;
@@ -229,7 +279,7 @@ document.addEventListener('click', e => {
     case 'delsc': SC.splice(i, 1); sv('sc', SC); render(); draw(); break;
     case 'delbm': B.splice(i, 1); sv('b', B); render(); draw(); break;
     case 'clearh': H = []; sv('h', H); draw(); break;
-    case 'set': S[b.dataset.k] = v; save(); applyS(); render(); draw(); break;
+    case 'set': S[b.dataset.k] = v; save(); applyS(); applyZoom(); render(); draw(); break;
     case 'ac': S.accent = v; save(); applyS(); draw(); break;
     case 'clear': stride.clear().then(() => toast('Datos de navegación borrados')); closeSheet(); break;
     case 'reset':
@@ -248,7 +298,7 @@ document.addEventListener('change', e => {
   const k = e.target.dataset && e.target.dataset.k;
   if (!k) return;
   S[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  save(); sync(); applyS(); render();
+  save(); sync(); applyS(); applyZoom(); applyUA(); render();
   if (k === 'engine' || k === 'adblock') draw();
 });
 $('#addr').addEventListener('submit', e => { e.preventDefault(); go($('#q').value); $('#q').blur(); });
@@ -270,7 +320,10 @@ stride.onShortcut(n => {
     case 'star': star(); break;
     case 'back': step(-1); break;
     case 'forward': step(1); break;
-    case 'home': cur().home = true; render(); $('#hqi').focus(); break;
+    case 'home': goHome(); break;
+    case 'zoomin': zoomBy(1); break;
+    case 'zoomout': zoomBy(-1); break;
+    case 'zoom0': zoomBy(0); break;
     case 'next': case 'prev': {
       const k = T.findIndex(x => x.id === A);
       A = T[(k + (n === 'next' ? 1 : T.length - 1)) % T.length].id; render(); break;
@@ -279,4 +332,9 @@ stride.onShortcut(n => {
 });
 
 document.querySelectorAll('[data-i]').forEach(b => { b.innerHTML = ic(b.dataset.i); });
-sync(); applyS(); newTab();
+sync(); applyS();
+const saved = S.restore ? ld('tabs', []) : [];
+if (Array.isArray(saved) && saved.length) {
+  saved.filter(u => /^https?:\/\//i.test(u)).slice(0, 12).forEach(u => newTab(false, u, false));
+  if (!T.length) newTab(); else { A = T[0].id; render(); }
+} else newTab();
