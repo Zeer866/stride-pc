@@ -2,7 +2,8 @@ const { app, BrowserWindow, session, shell, Menu, ipcMain, clipboard } = require
 const path = require('path');
 
 let win;
-let flags = { adblock: true, https: true, strip: true, extra: [] };
+let flags = { adblock: true, https: true, strip: true, dnt: true, clearexit: false, extra: [] };
+let cleared = false;
 const allow = new Set();
 let blocked = 0;
 let timer = null;
@@ -31,6 +32,10 @@ function bump() {
 
 function harden(ses) {
   ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'fullscreen'));
+  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+    if (flags.dnt) { d.requestHeaders['DNT'] = '1'; d.requestHeaders['Sec-GPC'] = '1'; }
+    cb({ requestHeaders: d.requestHeaders });
+  });
   ses.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (d, cb) => {
@@ -67,10 +72,14 @@ function onInput(e, i) {
     else if (k === 'r') n = 'reload';
     else if (k === 'd') n = 'star';
     else if (k === 'tab') n = 'next';
+    else if (k === '=' || k === '+') n = 'zoomin';
+    else if (k === '-') n = 'zoomout';
+    else if (k === '0') n = 'zoom0';
   } else if (c && i.shift && !i.alt) {
     if (k === 'n') n = 'private';
     else if (k === 'tab') n = 'prev';
     else if (k === 'r') n = 'reload';
+    else if (k === '+') n = 'zoomin';
   } else if (i.alt && !c) {
     if (k === 'arrowleft') n = 'back';
     else if (k === 'arrowright') n = 'forward';
@@ -140,7 +149,7 @@ function createWindow() {
 ipcMain.on('flags', (e, f) => {
   if (!win || e.sender !== win.webContents || !f || typeof f !== 'object') return;
   flags = {
-    adblock: !!f.adblock, https: !!f.https, strip: !!f.strip,
+    adblock: !!f.adblock, https: !!f.https, strip: !!f.strip, dnt: !!f.dnt, clearexit: !!f.clearexit,
     extra: Array.isArray(f.extra)
       ? f.extra.filter(x => typeof x === 'string' && /^[a-z0-9.-]+$/i.test(x)).map(x => x.toLowerCase()).slice(0, 500)
       : []
@@ -172,4 +181,15 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
   });
   app.on('window-all-closed', () => app.quit());
-  }
+  app.on('before-quit', async e => {
+    if (!flags.clearexit || cleared) return;
+    e.preventDefault();
+    cleared = true;
+    try {
+      const s = session.fromPartition('persist:stride');
+      await s.clearStorageData();
+      await s.clearCache();
+    } catch {}
+    app.quit();
+  });
+            }
